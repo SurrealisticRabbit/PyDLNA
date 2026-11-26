@@ -46,6 +46,7 @@ class MediaFile:
     mime_type: Optional[str] = None
     id: str = ""
     library: Optional["MediaLibrary"] = field(default=None, repr=False)
+    parent_id: str = "0"
 
     def __post_init__(self) -> None:
         self.path = Path(self.path)
@@ -109,6 +110,16 @@ class MediaFile:
             return ""
         host = server.local_ip_for(target) if target else server.local_ip
         return f"http://{host}:{server.port}/media/{self.id}"
+
+
+@dataclass
+class MediaFolder:
+    """A browsable container (e.g. a sub-directory) in the server's library."""
+
+    id: str
+    title: str
+    parent_id: str = "0"
+    path: Optional[Path] = None
 
 
 @dataclass

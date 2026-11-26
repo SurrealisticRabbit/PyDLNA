@@ -11,6 +11,19 @@ pip install PyDLNA
 
 ---
 
+## Serve a folder from the command line
+
+Like `python -m http.server`, but for TVs and other DLNA players:
+
+```bash
+python -m pydlna                      # serve the current folder on port 8200
+python -m pydlna 8300 -d D:/Movies    # choose port and folder
+```
+
+Sub-folders that contain audio, video or images show up as browsable folders on the renderer (`--flat` lists everything in one place instead). By default only clients on `192.168.x.x` can discover or stream from the server, plus this machine itself; widen it with `--allow 10.0.0.0/8` (repeatable) or `--allow-any`. Run `python -m pydlna --help` for all options.
+
+---
+
 ## Quick Concepts
 
 * **`DLNA_Discovery()`** — Finds DLNA devices (renderers, media servers) on local network.

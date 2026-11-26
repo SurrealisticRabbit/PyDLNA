@@ -6,6 +6,8 @@ import logging
 import socket
 import threading
 import time
+from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 from pydlna.client import DLNA_Client
 
@@ -75,10 +77,14 @@ class DLNA_Discovery:
 class SSDPResponder(threading.Thread):
     """Answers M-SEARCH requests and multicasts alive/byebye notifications."""
 
-    def __init__(self, udn: str, location: str, interval: float = 60.0) -> None:
+    def __init__(self, udn: str, location: str, interval: float = 60.0,
+                 location_for: Optional[Callable[[str], str]] = None,
+                 allow: Optional[Callable[[str], bool]] = None) -> None:
         super().__init__(name="pydlna-ssdp", daemon=True)
         self.udn = udn
         self.location = location
+        self.location_for = location_for
+        self.allow = allow
         self.interval = interval
         self._stop_event = threading.Event()
 
@@ -105,7 +111,17 @@ class SSDPResponder(threading.Thread):
             sock.bind(("", SSDP_PORT))
             membership = socket.inet_aton(SSDP_ADDR) + socket.inet_aton("0.0.0.0")
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+            # INADDR_ANY joins only on the OS's default multicast interface, which
+            # may be a virtual adapter; also join on the interface we advertise.
+            host = urlsplit(self.location).hostname or ""
+            if host and not host.startswith("127."):
+                try:
+                    lan = socket.inet_aton(SSDP_ADDR) + socket.inet_aton(host)
+                    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, lan)
+                except OSError:
+                    pass  # same interface as the default, or not an IPv4 address
             sock.settimeout(1.0)
+            self._set_multicast_interface(sock)
         except OSError as exc:
             logger.warning("SSDP responder disabled: %s", exc)
             sock.close()
@@ -136,17 +152,20 @@ class SSDPResponder(threading.Thread):
         message = data.decode("latin-1", errors="replace")
         if not message.startswith("M-SEARCH"):
             return
+        if self.allow is not None and not self.allow(address[0]):
+            return  # stay invisible to searchers outside the allowed networks
         st = _parse_headers(message).get("st", "")
         if st == "ssdp:all":
             matches = self.targets
         else:
             matches = [(nt, usn) for nt, usn in self.targets if nt == st]
+        location = self.location_for(address[0]) if self.location_for else self.location
         for nt, usn in matches:
             response = (
                 "HTTP/1.1 200 OK\r\n"
                 "CACHE-CONTROL: max-age=1800\r\n"
                 "EXT:\r\n"
-                f"LOCATION: {self.location}\r\n"
+                f"LOCATION: {location}\r\n"
                 f"SERVER: {_SERVER_HEADER}\r\n"
                 f"ST: {nt}\r\n"
                 f"USN: {usn}\r\n\r\n"
@@ -155,6 +174,20 @@ class SSDPResponder(threading.Thread):
                 sock.sendto(response.encode("ascii"), address)
             except OSError:
                 pass
+
+    def _set_multicast_interface(self, sock: socket.socket) -> None:
+        """Send NOTIFYs from the interface named in LOCATION, not the OS default."""
+        host = urlsplit(self.location).hostname or ""
+        try:
+            interface = socket.inet_aton(host)
+        except OSError:
+            return
+        if host.startswith("127."):
+            return
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, interface)
+        except OSError as exc:
+            logger.debug("Could not pin SSDP multicast interface to %s: %s", host, exc)
 
     def _announce(self, sock: socket.socket, nts: str) -> None:
         for nt, usn in self.targets:
