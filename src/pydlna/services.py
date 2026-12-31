@@ -12,6 +12,7 @@ import logging
 from typing import TYPE_CHECKING, Callable, Mapping
 
 from pydlna.errors import UPnPError
+from pydlna.file import MediaFolder
 from pydlna.formatters import XMLFormatter
 
 if TYPE_CHECKING:
@@ -61,13 +62,19 @@ class ContentDirectoryService(UPnPService):
 
         if browse_flag == "BrowseMetadata":
             didl, returned, total = self._metadata(object_id, base_url)
-        elif object_id == "0":
-            files = self.library.files
-            selection = files[start:] if count == 0 else files[start:start + count]
-            didl = XMLFormatter.didl_items(selection, base_url)
-            returned, total = len(selection), len(files)
+        elif object_id == "0" or self.library.get_folder(object_id) is not None:
+            folders, files = self.library.children(object_id)
+            entries: list = [*folders, *files]
+            selection = entries[start:] if count == 0 else entries[start:start + count]
+            didl = XMLFormatter.didl_objects(
+                [self._container_row(f) for f in selection if isinstance(f, MediaFolder)],
+                [m for m in selection if not isinstance(m, MediaFolder)],
+                base_url,
+            )
+            returned, total = len(selection), len(entries)
+        elif self.library.get(object_id) is not None:
+            raise UPnPError(710, f"No such container: {object_id}")
         else:
-            # The library is flat: only the root container has children.
             raise UPnPError(701, f"No such object: {object_id}")
         return {
             "Result": didl,
@@ -78,12 +85,18 @@ class ContentDirectoryService(UPnPService):
 
     def _metadata(self, object_id: str, base_url: str) -> tuple[str, int, int]:
         if object_id == "0":
-            didl = XMLFormatter.didl_root_container(self.root_title, len(self.library))
+            didl = XMLFormatter.didl_root_container(self.root_title, self.library.child_count("0"))
             return didl, 1, 1
+        folder = self.library.get_folder(object_id)
+        if folder is not None:
+            return XMLFormatter.didl_objects([self._container_row(folder)], [], base_url), 1, 1
         media = self.library.get(object_id)
         if media is None:
             raise UPnPError(701, f"No such object: {object_id}")
         return XMLFormatter.didl_items([media], base_url), 1, 1
+
+    def _container_row(self, folder: MediaFolder) -> tuple[str, str, str, int]:
+        return folder.id, folder.parent_id, folder.title, self.library.child_count(folder.id)
 
     def _search(self, args: Mapping[str, str], base_url: str) -> dict[str, str]:
         # Searching is out of scope for a flat library; answer with an empty

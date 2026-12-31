@@ -265,18 +265,32 @@ class XMLFormatter:
 
     @staticmethod
     def didl_items(files: Iterable[MediaFile], base_url: str) -> str:
-        items = []
+        return XMLFormatter.didl_objects([], files, base_url)
+
+    @staticmethod
+    def didl_objects(folders: Iterable[tuple[str, str, str, int]],
+                     files: Iterable[MediaFile], base_url: str) -> str:
+        """DIDL-Lite listing containers ``(id, parent_id, title, child_count)`` then items."""
+        parts = []
+        for folder_id, parent_id, title, child_count in folders:
+            parts.append(
+                f'<container id="{escape(folder_id)}" parentID="{escape(parent_id)}" '
+                f'childCount="{child_count}" restricted="1" searchable="0">'
+                f"<dc:title>{escape(title)}</dc:title>"
+                "<upnp:class>object.container.storageFolder</upnp:class>"
+                "</container>"
+            )
         for media in files:
             url = f"{base_url}/media/{media.id}"
-            items.append(
-                f'<item id="{escape(media.id)}" parentID="0" restricted="1">'
+            parts.append(
+                f'<item id="{escape(media.id)}" parentID="{escape(media.parent_id)}" restricted="1">'
                 f"<dc:title>{escape(media.title or '')}</dc:title>"
                 f"<upnp:class>{media.upnp_class}</upnp:class>"
                 f'<res protocolInfo="{escape(media.protocol_info)}" '
                 f'size="{media.size}">{escape(url)}</res>'
                 "</item>"
             )
-        return _DIDL_OPEN + "".join(items) + "</DIDL-Lite>"
+        return _DIDL_OPEN + "".join(parts) + "</DIDL-Lite>"
 
     @staticmethod
     def parse_didl_lite(xml_text: str) -> list[MediaItem]:
